@@ -3,6 +3,12 @@
 All notable changes to this project are documented here. The format follows
 Keep a Changelog; versions are cut by yasrt from Conventional Commits.
 
+## [1.0.51](https://git.ole-hartwig.eu/ai-ready-platform/platform/caddy-fs-s3cache/compare/v1.0.50...v1.0.51) (2026-11-30)
+
+### :repeat: Chores
+
+* **deps:** update lefthook hook images ([b0b7f04](https://git.ole-hartwig.eu/ai-ready-platform/platform/caddy-fs-s3cache/commit/b0b7f040c3a38a961b1374b8ec733f1a292c3055))
+
 ## [1.0.50](https://git.ole-hartwig.eu/ai-ready-platform/platform/caddy-fs-s3cache/compare/v1.0.49...v1.0.50) (2026-11-28)
 
 ### :bug: Fixes
