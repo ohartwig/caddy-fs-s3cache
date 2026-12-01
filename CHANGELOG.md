@@ -3,6 +3,12 @@
 All notable changes to this project are documented here. The format follows
 Keep a Changelog; versions are cut by yasrt from Conventional Commits.
 
+## [1.0.52](https://git.ole-hartwig.eu/ai-ready-platform/platform/caddy-fs-s3cache/compare/v1.0.51...v1.0.52) (2026-12-01)
+
+### :bug: Fixes
+
+* **deps:** update module github.com/aws/aws-sdk-go-v2/service/s3 to v1.117.0 ([a4fee94](https://git.ole-hartwig.eu/ai-ready-platform/platform/caddy-fs-s3cache/commit/a4fee9463a78a4d443aa99611ea7207764c0e8f5))
+
 ## [1.0.51](https://git.ole-hartwig.eu/ai-ready-platform/platform/caddy-fs-s3cache/compare/v1.0.50...v1.0.51) (2026-11-30)
 
 ### :repeat: Chores
