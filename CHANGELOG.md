@@ -3,6 +3,12 @@
 All notable changes to this project are documented here. The format follows
 Keep a Changelog; versions are cut by yasrt from Conventional Commits.
 
+## [1.0.53](https://git.ole-hartwig.eu/ai-ready-platform/platform/caddy-fs-s3cache/compare/v1.0.52...v1.0.53) (2026-12-02)
+
+### :bug: Fixes
+
+* **deps:** update aws-sdk-go-v2 monorepo ([971c881](https://git.ole-hartwig.eu/ai-ready-platform/platform/caddy-fs-s3cache/commit/971c8817f838c8823c45210901a1406502de3711))
+
 ## [1.0.52](https://git.ole-hartwig.eu/ai-ready-platform/platform/caddy-fs-s3cache/compare/v1.0.51...v1.0.52) (2026-12-01)
 
 ### :bug: Fixes
