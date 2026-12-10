@@ -3,6 +3,12 @@
 All notable changes to this project are documented here. The format follows
 Keep a Changelog; versions are cut by yasrt from Conventional Commits.
 
+## [1.0.62](https://git.ole-hartwig.eu/ai-ready-platform/platform/caddy-fs-s3cache/compare/v1.0.61...v1.0.62) (2026-12-10)
+
+### :repeat: Chores
+
+* **deps:** update module golang.org/x/net to v0.64.0 [security] ([7b80586](https://git.ole-hartwig.eu/ai-ready-platform/platform/caddy-fs-s3cache/commit/7b80586def8111797ed8d1d6662c2c887e1fc410))
+
 ## [1.0.61](https://git.ole-hartwig.eu/ai-ready-platform/platform/caddy-fs-s3cache/compare/v1.0.60...v1.0.61) (2026-12-09)
 
 ### :bug: Fixes
