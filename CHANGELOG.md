@@ -3,6 +3,12 @@
 All notable changes to this project are documented here. The format follows
 Keep a Changelog; versions are cut by yasrt from Conventional Commits.
 
+## [1.0.65](https://git.ole-hartwig.eu/ai-ready-platform/platform/caddy-fs-s3cache/compare/v1.0.64...v1.0.65) (2026-12-13)
+
+### :bug: Fixes
+
+* **deps:** update module github.com/aws/smithy-go to v1.30.0 ([dd29052](https://git.ole-hartwig.eu/ai-ready-platform/platform/caddy-fs-s3cache/commit/dd29052e6b01d1aa8203d8d38128b29f034b6de7))
+
 ## [1.0.64](https://git.ole-hartwig.eu/ai-ready-platform/platform/caddy-fs-s3cache/compare/v1.0.63...v1.0.64) (2026-12-11)
 
 ### :bug: Fixes
