@@ -3,6 +3,12 @@
 All notable changes to this project are documented here. The format follows
 Keep a Changelog; versions are cut by yasrt from Conventional Commits.
 
+## [1.0.66](https://git.ole-hartwig.eu/ai-ready-platform/platform/caddy-fs-s3cache/compare/v1.0.65...v1.0.66) (2026-12-14)
+
+### :repeat: Chores
+
+* **deps:** update dependency registry.ole-hartwig.eu/devops/images/franken-php/ci to v3.4.77-8.5 ([4d0ddff](https://git.ole-hartwig.eu/ai-ready-platform/platform/caddy-fs-s3cache/commit/4d0ddff8c8aef0ac1ddd0b6f6449b4bfe810895e))
+
 ## [1.0.65](https://git.ole-hartwig.eu/ai-ready-platform/platform/caddy-fs-s3cache/compare/v1.0.64...v1.0.65) (2026-12-13)
 
 ### :bug: Fixes
