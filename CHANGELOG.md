@@ -3,6 +3,17 @@
 All notable changes to this project are documented here. The format follows
 Keep a Changelog; versions are cut by yasrt from Conventional Commits.
 
+## [1.0.70](https://git.ole-hartwig.eu/ai-ready-platform/platform/caddy-fs-s3cache/compare/v1.0.69...v1.0.70) (2026-12-18)
+
+### :bug: Fixes
+
+* **deps:** update module github.com/aws/smithy-go to v1.31.2 ([84b3411](https://git.ole-hartwig.eu/ai-ready-platform/platform/caddy-fs-s3cache/commit/84b3411b944bc80192b845d14dfcf648ec50ab24))
+* **deps:** update aws-sdk-go-v2 monorepo ([49460f3](https://git.ole-hartwig.eu/ai-ready-platform/platform/caddy-fs-s3cache/commit/49460f3fc50b1e2c4b6c0b749c29c45d9c4b1d98))
+
+### :repeat: Continuous Integrations
+
+* GitHub token for the mirror from OpenBao ([6b14aad](https://git.ole-hartwig.eu/ai-ready-platform/platform/caddy-fs-s3cache/commit/6b14aad9a8525df40e885e3e7b9b90f5a48efc84))
+
 ## [1.0.69](https://git.ole-hartwig.eu/ai-ready-platform/platform/caddy-fs-s3cache/compare/v1.0.68...v1.0.69) (2026-12-16)
 
 ### :bug: Fixes
