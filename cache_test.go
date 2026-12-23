@@ -32,6 +32,7 @@ type fakeS3 struct {
 	objects map[string]fakeObject
 	calls   map[string]int // "GET key" / "HEAD /"
 	fail    atomic.Bool    // when set, every request returns 500
+	cut     atomic.Int64   // when set, a body breaks off after this many bytes
 	srv     *httptest.Server
 }
 
@@ -107,18 +108,33 @@ func (f *fakeS3) handle(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.WriteString(w, `<?xml version="1.0" encoding="UTF-8"?><Error><Code>NoSuchKey</Code><Message>The specified key does not exist.</Message></Error>`)
 		return
 	}
+	if im := r.Header.Get("If-Match"); im != "" && im != obj.etag {
+		w.WriteHeader(http.StatusPreconditionFailed)
+		return
+	}
 	if inm := r.Header.Get("If-None-Match"); inm != "" && inm == obj.etag {
 		w.WriteHeader(http.StatusNotModified)
 		return
 	}
 	w.Header().Set("ETag", obj.etag)
 	w.Header().Set("Last-Modified", obj.modified.UTC().Format(http.TimeFormat))
-	w.Header().Set("Content-Length", fmt.Sprint(len(obj.body)))
 	w.Header().Set("Content-Type", "application/octet-stream")
-	w.WriteHeader(http.StatusOK)
-	if r.Method == http.MethodGet {
-		_, _ = io.WriteString(w, obj.body)
+	body, status := obj.body, http.StatusOK
+	var from int
+	if _, err := fmt.Sscanf(r.Header.Get("Range"), "bytes=%d-", &from); err == nil {
+		body, status = body[from:], http.StatusPartialContent
+		w.Header().Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", from, len(obj.body)-1, len(obj.body)))
 	}
+	w.Header().Set("Content-Length", fmt.Sprint(len(body)))
+	w.WriteHeader(status)
+	if r.Method != http.MethodGet {
+		return
+	}
+	if cut := int(f.cut.Load()); cut > 0 && cut < len(body) {
+		_, _ = io.WriteString(w, body[:cut]) // Content-Length promised more
+		return
+	}
+	_, _ = io.WriteString(w, body)
 }
 
 func (f *fakeS3) client() *s3.Client {

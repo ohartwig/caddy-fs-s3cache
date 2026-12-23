@@ -31,6 +31,7 @@ object with **one** `GetObject`, keeps the body on local disk, answers `Stat`,
 | hot object (within `revalidate_after`) | 0 | < 1 ms |
 | stale object, unchanged upstream | 1 (304) | one round trip |
 | cold or changed object | 1 (200) | one round trip + body |
+| object above `cache_max_object_size` | 1 per read, plus 1 per `revalidate_after` | one round trip + body |
 | missing key (within `negative_ttl`) | 1, then 0 | one round trip, then < 1 ms |
 | 32 concurrent first requests for one key | 1 | shared |
 
@@ -46,6 +47,7 @@ object with **one** `GetObject`, keeps the body on local disk, answers `Stat`,
         # prefix media/                # key prefix for every path
         cache_dir /var/cache/caddy/media
         cache_max_size 512MiB
+        # cache_max_object_size 64MiB  # larger objects are streamed, not kept
         revalidate_after 60s
         negative_ttl 30s
         keepalive 25s                  # background HeadBucket; `off` to disable
@@ -84,6 +86,7 @@ metadata. The module needs `s3:GetObject` on the keys and, for `keepalive`,
 | `prefix` | none | prepended to every key; a trailing `/` is added if missing |
 | `cache_dir` | `$TMPDIR/caddy-fs-s3cache/<bucket>` | body files; emptied when the module is provisioned |
 | `cache_max_size` | `512MiB` | LRU bound on cached bytes (`KiB`/`MiB`/`GiB`/`KB`/`MB`/`GB` or bytes) |
+| `cache_max_object_size` | `cache_max_size` | largest object kept on disk; a larger one is streamed from S3 on every request |
 | `revalidate_after` | `60s` | serve from cache this long before a conditional GET |
 | `negative_ttl` | `30s` | remember a 404 this long |
 | `negative_max_entries` | `4096` | bound on remembered 404s; the oldest is forgotten first, and expired ones are swept every `negative_ttl` |
@@ -92,10 +95,22 @@ metadata. The module needs `s3:GetObject` on the keys and, for `keepalive`,
 
 ### Semantics worth knowing
 
+- `cache_max_size` is a hard bound on what the module has written: a download
+  reserves its size, evicting if necessary, before the first byte reaches the
+  disk. When concurrent downloads already hold the room, the request is
+  streamed from S3 and nothing is kept. A body that is evicted while a client
+  still reads it occupies the disk until that client is done, so give the
+  volume some headroom, and do not share it with anything else.
+- An object above `cache_max_object_size` costs no disk space. Only its size,
+  `ETag` and `Last-Modified` are remembered; reads are ranged GETs, so seeking
+  in a video does not download it from the start.
+- When the local disk fails, the object is streamed as well and storing it is
+  tried again after `revalidate_after`.
 - Misses are bounded on their own: they carry no bytes, so `cache_max_size`
   does not limit them. At most `negative_max_entries` are kept, each for
   `negative_ttl`. Keys longer than S3's limit of 1 024 bytes (prefix
-  included) are refused as invalid without asking S3.
+  included) and names with control characters are refused as invalid without
+  asking S3.
 - `Stat` and `Open` are answered from the same cached copy, so `Last-Modified`
   and Caddy's ETag (mtime + size) follow the object's `Last-Modified`.
 - A replaced object (same key, new ETag) becomes visible at the next

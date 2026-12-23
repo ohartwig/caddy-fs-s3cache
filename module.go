@@ -84,6 +84,11 @@ type FS struct {
 	// evicted first. Default 512 MiB.
 	CacheMaxSize int64 `json:"cache_max_size,omitempty"`
 
+	// CacheMaxObjectSize is the largest object kept on disk. A larger one is
+	// streamed from S3 on every request and costs no disk space. Default, and
+	// upper limit, is CacheMaxSize.
+	CacheMaxObjectSize int64 `json:"cache_max_object_size,omitempty"`
+
 	// RevalidateAfter is how long a cached object is served without asking S3
 	// whether it changed. After that, the next access sends a conditional GET
 	// (If-None-Match); a 304 costs one round trip and no body. Default 60s.
@@ -130,6 +135,9 @@ func (f *FS) Provision(ctx caddy.Context) error {
 	if f.CacheMaxSize <= 0 {
 		f.CacheMaxSize = DefaultCacheMaxSize
 	}
+	if f.CacheMaxObjectSize <= 0 || f.CacheMaxObjectSize > f.CacheMaxSize {
+		f.CacheMaxObjectSize = f.CacheMaxSize
+	}
 	if f.RevalidateAfter == 0 {
 		f.RevalidateAfter = caddy.Duration(DefaultRevalidateAfter)
 	}
@@ -163,6 +171,7 @@ func (f *FS) Provision(ctx caddy.Context) error {
 	c, err := newCache(cacheOptions{
 		dir:             f.CacheDir,
 		maxSize:         f.CacheMaxSize,
+		maxObject:       f.CacheMaxObjectSize,
 		revalidateAfter: time.Duration(f.RevalidateAfter),
 		negativeTTL:     time.Duration(f.NegativeTTL),
 		maxNegative:     f.NegativeMaxEntries,
@@ -188,6 +197,7 @@ func (f *FS) Provision(ctx caddy.Context) error {
 		zap.String("prefix", f.Prefix),
 		zap.String("cache_dir", f.CacheDir),
 		zap.Int64("cache_max_size", f.CacheMaxSize),
+		zap.Int64("cache_max_object_size", f.CacheMaxObjectSize),
 		zap.Duration("revalidate_after", time.Duration(f.RevalidateAfter)),
 		zap.Duration("negative_ttl", time.Duration(f.NegativeTTL)),
 		zap.Int("negative_max_entries", f.NegativeMaxEntries),
@@ -296,6 +306,7 @@ func (f *FS) Stat(name string) (fs.FileInfo, error) {
 //	    prefix <key-prefix>
 //	    cache_dir <path>
 //	    cache_max_size <bytes>
+//	    cache_max_object_size <bytes>
 //	    revalidate_after <duration>
 //	    negative_ttl <duration>
 //	    keepalive <duration>|off
@@ -333,16 +344,21 @@ func (f *FS) UnmarshalCaddyfile(d *caddyfile.Dispenser) error {
 			if !d.AllArgs(&f.CacheDir) {
 				return d.ArgErr()
 			}
-		case "cache_max_size":
+		case "cache_max_size", "cache_max_object_size":
+			key := d.Val()
 			var raw string
 			if !d.AllArgs(&raw) {
 				return d.ArgErr()
 			}
 			n, err := parseSize(raw)
 			if err != nil {
-				return d.Errf("cache_max_size: %v", err)
+				return d.Errf("%s: %v", key, err)
 			}
-			f.CacheMaxSize = n
+			if key == "cache_max_size" {
+				f.CacheMaxSize = n
+			} else {
+				f.CacheMaxObjectSize = n
+			}
 		case "revalidate_after", "negative_ttl", "keepalive":
 			key := d.Val()
 			var raw string
