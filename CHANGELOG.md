@@ -3,6 +3,12 @@
 All notable changes to this project are documented here. The format follows
 Keep a Changelog; versions are cut by yasrt from Conventional Commits.
 
+## [1.0.76](https://git.ole-hartwig.eu/ai-ready-platform/platform/caddy-fs-s3cache/compare/v1.0.75...v1.0.76) (2026-12-23)
+
+### :bug: Fixes
+
+* make cache_max_size a hard bound and stream what does not fit ([0dec28b](https://git.ole-hartwig.eu/ai-ready-platform/platform/caddy-fs-s3cache/commit/0dec28bc104ef6f1405aee5789d014042340a0d3))
+
 ## [1.0.75](https://git.ole-hartwig.eu/ai-ready-platform/platform/caddy-fs-s3cache/compare/v1.0.74...v1.0.75) (2026-12-23)
 
 ### :bug: Fixes
