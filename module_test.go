@@ -20,6 +20,7 @@ func TestUnmarshalCaddyfile(t *testing.T) {
 		prefix media
 		cache_dir /var/cache/fileadmin
 		cache_max_size 1GiB
+		cache_max_object_size 100MiB
 		revalidate_after 2m
 		negative_ttl 15s
 		keepalive off
@@ -33,7 +34,7 @@ func TestUnmarshalCaddyfile(t *testing.T) {
 	if f.Bucket != "koh-web-tenant-media" || f.Region != "eu-north-1" || f.Endpoint != "http://s3:9000" || !f.UsePathStyle {
 		t.Fatalf("connection fields: %+v", f)
 	}
-	if f.Prefix != "media" || f.CacheDir != "/var/cache/fileadmin" || f.CacheMaxSize != 1<<30 {
+	if f.Prefix != "media" || f.CacheDir != "/var/cache/fileadmin" || f.CacheMaxSize != 1<<30 || f.CacheMaxObjectSize != 100<<20 {
 		t.Fatalf("cache fields: %+v", f)
 	}
 	if time.Duration(f.RevalidateAfter) != 2*time.Minute || time.Duration(f.NegativeTTL) != 15*time.Second {

@@ -18,6 +18,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	awshttp "github.com/aws/aws-sdk-go-v2/aws/transport/http"
@@ -36,6 +37,7 @@ type objectGetter interface {
 type cacheOptions struct {
 	dir             string
 	maxSize         int64
+	maxObject       int64 // largest object kept on disk; <= 0 means maxSize
 	revalidateAfter time.Duration
 	negativeTTL     time.Duration
 	maxNegative     int // bound on remembered misses; <= 0 means DefaultNegativeMaxEntries
@@ -46,17 +48,27 @@ type cacheOptions struct {
 	now             func() time.Time // tests override
 }
 
-// entry is one cached key. A positive entry has a body file on disk; a
-// negative entry remembers a 404.
+// entry is one cached key. A positive entry has a body file on disk, or no
+// path at all when the object is streamed from S3 instead of kept (see
+// remote.go); a negative entry remembers a 404.
 type entry struct {
 	key       string
-	path      string // body file, empty for negative entries
+	path      string // body file; empty for negative and streamed entries
 	etag      string
-	size      int64
+	size      int64 // size of the object, on disk or not
+	retry     bool  // streamed only because storing failed: try again once stale
 	modTime   time.Time
 	fetchedAt time.Time // last time S3 confirmed this state (200 or 304)
 	negative  bool
 	elem      *list.Element // position in lru (positive) or neg (negative)
+}
+
+// onDisk is what the entry occupies in the cache directory.
+func (e *entry) onDisk() int64 {
+	if e.path == "" {
+		return 0
+	}
+	return e.size
 }
 
 // maxKeyLength is S3's own limit on an object key, prefix included. A longer
@@ -72,7 +84,11 @@ type cache struct {
 	entries map[string]*entry
 	lru     *list.List // positive entries, front = most recently used
 	neg     *list.List // negative entries, front = most recently fetched
-	size    int64      // sum of positive entry sizes
+	size    int64      // bytes of the indexed body files
+
+	// reserved is the size of the downloads in flight. size + reserved never
+	// exceeds maxSize, so temp files count against the bound as well.
+	reserved int64
 
 	group singleflight.Group
 }
@@ -86,6 +102,9 @@ func newCache(o cacheOptions) (*cache, error) {
 	}
 	if o.maxNegative <= 0 {
 		o.maxNegative = DefaultNegativeMaxEntries
+	}
+	if o.maxObject <= 0 || o.maxObject > o.maxSize {
+		o.maxObject = o.maxSize
 	}
 	if err := os.MkdirAll(o.dir, 0o700); err != nil {
 		return nil, fmt.Errorf("create cache dir %s: %w", o.dir, err)
@@ -185,7 +204,7 @@ func (c *cache) open(name string) (fs.File, error) {
 	if err != nil {
 		return nil, pathError("open", name, err)
 	}
-	fh, err := os.Open(e.path)
+	f, err := c.openEntry(e)
 	if err != nil {
 		// Evicted between lookup and open: a narrow race. Fetch again once.
 		c.forget(name)
@@ -193,18 +212,40 @@ func (c *cache) open(name string) (fs.File, error) {
 		if err != nil {
 			return nil, pathError("open", name, err)
 		}
-		fh, err = os.Open(e.path)
+		f, err = c.openEntry(e)
 		if err != nil {
 			return nil, &fs.PathError{Op: "open", Path: name, Err: err}
 		}
 	}
-	return &file{File: fh, info: fileInfo{name: name, size: e.size, modTime: e.modTime}}, nil
+	return f, nil
+}
+
+func (c *cache) openEntry(e *entry) (fs.File, error) {
+	info := fileInfo{name: e.key, size: e.size, modTime: e.modTime}
+	if e.path == "" {
+		return newRemoteFile(c, e.etag, info), nil
+	}
+	fh, err := os.Open(e.path)
+	if err != nil {
+		return nil, err
+	}
+	return &file{File: fh, info: info}, nil
+}
+
+// validName reports whether name can be an object this module serves. A
+// control character is legal in fs.ValidPath and in no media file name; it is
+// refused here so that it costs neither an S3 request nor a log line.
+func (c *cache) validName(name string) bool {
+	return fs.ValidPath(name) &&
+		!strings.HasSuffix(name, "/") &&
+		len(c.opts.prefix)+len(name) <= maxKeyLength &&
+		!strings.ContainsFunc(name, unicode.IsControl)
 }
 
 // lookup returns a fresh positive entry for name, fetching or revalidating
 // as needed. Concurrent callers for the same key share one S3 request.
 func (c *cache) lookup(name string) (*entry, error) {
-	if !fs.ValidPath(name) || strings.HasSuffix(name, "/") || len(c.opts.prefix)+len(name) > maxKeyLength {
+	if !c.validName(name) {
 		return nil, fs.ErrInvalid
 	}
 	now := c.now()
@@ -243,7 +284,7 @@ func (c *cache) fetch(name string) (*entry, error) {
 	c.mu.Lock()
 	prev := c.entries[name]
 	var etag string
-	if prev != nil && !prev.negative {
+	if prev != nil && !prev.negative && !prev.retry {
 		etag = prev.etag
 	}
 	c.mu.Unlock()
@@ -311,73 +352,157 @@ func (c *cache) fetch(name string) (*entry, error) {
 	}
 }
 
-// store streams a 200 response into the cache directory and indexes it.
+// store puts a 200 response into the cache directory and indexes it. Room for
+// the body is reserved before the first byte is written. An object that must
+// not or cannot be kept is described by an entry without a body file, and its
+// readers stream it from S3.
 func (c *cache) store(name string, out *s3.GetObjectOutput, now time.Time) (*entry, error) {
-	tmp, err := os.CreateTemp(c.opts.dir, "incoming-*")
-	if err != nil {
-		return nil, fmt.Errorf("s3cache: temp file: %w", err)
+	if out.ContentLength == nil {
+		return nil, fmt.Errorf("s3cache: get %s: response without Content-Length", name)
 	}
-	tmpName := tmp.Name()
-	n, err := io.Copy(tmp, out.Body)
-	if cerr := tmp.Close(); err == nil {
-		err = cerr
-	}
-	if err != nil {
-		_ = os.Remove(tmpName)
-		return nil, fmt.Errorf("s3cache: download %s: %w", name, err)
-	}
-	if out.ContentLength != nil && *out.ContentLength != n {
-		_ = os.Remove(tmpName)
-		return nil, fmt.Errorf("s3cache: download %s: short body (%d of %d bytes)", name, n, *out.ContentLength)
-	}
-
-	final := filepath.Join(c.opts.dir, keyFilename(name))
-	if err := os.Rename(tmpName, final); err != nil {
-		_ = os.Remove(tmpName)
-		return nil, fmt.Errorf("s3cache: place %s: %w", name, err)
-	}
-
 	e := &entry{
 		key:       name,
-		path:      final,
 		etag:      aws.ToString(out.ETag),
-		size:      n,
+		size:      *out.ContentLength,
+		modTime:   now,
 		fetchedAt: now,
 	}
 	if out.LastModified != nil {
 		e.modTime = *out.LastModified
-	} else {
-		e.modTime = now
 	}
 
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if prev := c.entries[name]; prev != nil {
-		// Same final path: the rename already replaced the body on disk.
-		if prev.negative {
-			c.neg.Remove(prev.elem)
-		} else {
-			c.lru.Remove(prev.elem)
-			c.size -= prev.size
-		}
-		delete(c.entries, name)
+	if e.size > c.opts.maxObject {
+		c.opts.logger.Debug("s3cache: object above the size limit, streaming it",
+			zap.String("key", name), zap.Int64("size", e.size))
+		c.index(e)
+		return e, nil
 	}
-	e.elem = c.lru.PushFront(e)
-	c.entries[name] = e
-	c.size += n
-	c.evictLocked()
+	if !c.reserve(e.size) {
+		// Other downloads hold the room. Stream this one and leave the index
+		// without it, so the next request can cache it.
+		c.forget(name)
+		return e, nil
+	}
+	defer c.release(e.size)
+
+	tmpName, err := c.download(name, out.Body, e.size)
+	if err == nil {
+		if err = c.place(e, tmpName); err == nil {
+			return e, nil
+		}
+		_ = os.Remove(tmpName)
+	}
+	if errors.Is(err, errUpstream) {
+		return nil, err
+	}
+	// The local disk failed, not S3. Remember that, so a broken cache costs
+	// one download and not one per request, and serve the object from S3.
+	c.opts.logger.Error("s3cache: store failed, streaming the object", zap.String("key", name), zap.Error(err))
+	e.retry = true
+	c.index(e)
 	return e, nil
 }
 
-// evictLocked drops least recently used entries until the cache fits. The
-// entry just inserted sits at the front and is never evicted here, even if
-// it alone exceeds the limit; the next insert will take it.
-func (c *cache) evictLocked() {
-	for c.size > c.opts.maxSize && c.lru.Len() > 1 {
-		back := c.lru.Back()
-		e := back.Value.(*entry)
-		c.removeLocked(e.key)
+// errUpstream marks a download that S3 or the network broke off.
+var errUpstream = errors.New("incomplete download")
+
+// download writes body into a temp file and checks its length.
+func (c *cache) download(name string, body io.Reader, size int64) (string, error) {
+	tmp, err := os.CreateTemp(c.opts.dir, "incoming-*")
+	if err != nil {
+		return "", fmt.Errorf("s3cache: temp file: %w", err)
 	}
+	src := &upstreamReader{r: io.LimitReader(body, size+1)}
+	n, err := io.Copy(tmp, src)
+	if cerr := tmp.Close(); err == nil {
+		err = cerr
+	}
+	switch {
+	case src.err != nil:
+		err = fmt.Errorf("s3cache: download %s: %w: %w", name, errUpstream, src.err)
+	case err != nil:
+		err = fmt.Errorf("s3cache: write %s: %w", name, err)
+	case n != size:
+		err = fmt.Errorf("s3cache: download %s: %w (%d of %d bytes)", name, errUpstream, n, size)
+	}
+	if err != nil {
+		_ = os.Remove(tmp.Name())
+		return "", err
+	}
+	return tmp.Name(), nil
+}
+
+// upstreamReader remembers a read error, which io.Copy would mix up with a
+// write error of the local disk.
+type upstreamReader struct {
+	r   io.Reader
+	err error
+}
+
+func (u *upstreamReader) Read(p []byte) (int, error) {
+	n, err := u.r.Read(p)
+	if err != nil && !errors.Is(err, io.EOF) {
+		u.err = err
+	}
+	return n, err
+}
+
+// place moves a finished download to its final name and indexes it. Both
+// happen under the lock: an eviction of the previous copy in between would
+// remove the file just placed, because the two share a name.
+func (c *cache) place(e *entry, tmpName string) error {
+	final := filepath.Join(c.opts.dir, keyFilename(e.key))
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if err := os.Rename(tmpName, final); err != nil {
+		return fmt.Errorf("s3cache: place %s: %w", e.key, err)
+	}
+	if prev := c.entries[e.key]; prev != nil {
+		c.unindexLocked(prev)
+	}
+	e.path = final
+	c.indexLocked(e)
+	return nil
+}
+
+// index records an entry that has no body file, dropping the previous one.
+func (c *cache) index(e *entry) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.removeLocked(e.key)
+	c.indexLocked(e)
+}
+
+func (c *cache) indexLocked(e *entry) {
+	e.elem = c.lru.PushFront(e)
+	c.entries[e.key] = e
+	c.size += e.onDisk()
+}
+
+// reserve makes room for n more bytes, evicting least recently used bodies.
+// It reports false, and evicts nothing, when the downloads in flight already
+// hold too much of the bound.
+func (c *cache) reserve(n int64) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.reserved+n > c.opts.maxSize {
+		return false
+	}
+	for back := c.lru.Back(); back != nil && c.size+c.reserved+n > c.opts.maxSize; {
+		e := back.Value.(*entry)
+		back = back.Prev()
+		if e.path != "" {
+			c.removeLocked(e.key)
+		}
+	}
+	c.reserved += n
+	return true
+}
+
+func (c *cache) release(n int64) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.reserved -= n
 }
 
 func (c *cache) removeLocked(name string) {
@@ -385,15 +510,22 @@ func (c *cache) removeLocked(name string) {
 	if !ok {
 		return
 	}
-	delete(c.entries, name)
-	if e.negative {
-		c.neg.Remove(e.elem)
-	} else {
-		c.lru.Remove(e.elem)
-		c.size -= e.size
+	c.unindexLocked(e)
+	if e.path != "" {
 		// Open handles keep reading the unlinked inode.
 		_ = os.Remove(e.path)
 	}
+}
+
+// unindexLocked forgets an entry and leaves its body file alone.
+func (c *cache) unindexLocked(e *entry) {
+	delete(c.entries, e.key)
+	if e.negative {
+		c.neg.Remove(e.elem)
+		return
+	}
+	c.lru.Remove(e.elem)
+	c.size -= e.onDisk()
 }
 
 // sweepNegatives drops every negative entry older than negative_ttl. The
@@ -428,9 +560,11 @@ func (c *cache) stats() (entries int, size int64) {
 	return len(c.entries), c.size
 }
 
+// keyFilename names the body file by hash alone. Nothing of the key reaches
+// the filesystem; the content type comes from the requested name.
 func keyFilename(name string) string {
 	sum := sha256.Sum256([]byte(name))
-	return hex.EncodeToString(sum[:]) + filepath.Ext(name)
+	return hex.EncodeToString(sum[:])
 }
 
 // fetchResult names the outcome of one GetObject for the debug log.
